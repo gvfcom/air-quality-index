@@ -1,21 +1,55 @@
-![[Air Quality Index](aqi-cover.jpg)](https://raw.githubusercontent.com/gvfcom/air-quality-index/main/aqi-cover.png)
+# Air Quality Index Dashboard
 
-# Air Quality Index
+[![CI](https://github.com/gvfcom/air-quality-index/actions/workflows/ci.yml/badge.svg)](https://github.com/gvfcom/air-quality-index/actions/workflows/ci.yml)
 
-This streamlit web app provides AQI visualization from data in a CSV file.
+A Streamlit app that turns a CSV file of air quality readings into an interactive chart. It compares cities over time and shows which readings were unhealthy.
 
-## How to use it:
+![Dashboard comparing air quality in Chicago, Los Angeles and New York](aqi-cover.png)
 
-  1. Clone the repository to a local machine.
-  2. [Optional] Install Python.
-  3. [Optional] Install the project's depencies by going to the cloned folder in CMD and running ```pip install -r requirements.txt```.
-  4. Go to the cloned folder and run ```streamlit run aqi.py```.
-  5. A webpage should pop-up with the dashboard.
-  6. Load the CSV file whose columns must be as follows:
-  
-      | City | Date | AQI |
-      |---|---|---|
-  
-  7. The data from the CSV file should display as a Plotly graph.
-  
-All feedback is appreciated. Enjoy!
+## Run it
+
+Requires Python 3.10 or later.
+
+```bash
+git clone https://github.com/gvfcom/air-quality-index.git
+cd air-quality-index
+pip install -r requirements.txt
+streamlit run aqi.py
+```
+
+The app opens with sample data, so there is something to explore right away.
+
+## Features
+
+- **Upload your own data** as a CSV file with three columns:
+
+  | City | Date | AQI |
+  |---|---|---|
+  | New York | 2022-01-01 | 42 |
+
+- **Compare cities** by picking them from a list. The chart and the summary follow the selection.
+- **See what a number means.** Colored bands mark the [US EPA categories](https://www.airnow.gov/aqi/aqi-basics/), from Good to Hazardous.
+- **Find the worst day** for each city in the summary table.
+- **Get a useful error** when a file has a problem. The message names the missing column or the row to fix.
+
+## How it works
+
+Everything is in [`aqi.py`](aqi.py). Loading, summarizing and plotting are plain functions, separate from the interface, so each can be tested without a browser:
+
+```mermaid
+flowchart LR
+    F[CSV file] --> L[load_data<br>validate and sort] --> C[City filter]
+    C --> P[build_figure<br>Plotly chart]
+    C --> S[summarize<br>pandas table]
+```
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests cover unusable files, the category limits, the summary, and the running app. GitHub Actions runs them on every pull request.
+
+The sample file `aqi.csv` is there to demonstrate the app.

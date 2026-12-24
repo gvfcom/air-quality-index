@@ -1,122 +1,115 @@
+"""Air quality dashboard. Run with: streamlit run aqi.py"""
+
+from pathlib import Path
+
 import pandas as pd
-import plotly.graph_objs as go
+import plotly.graph_objects as go
 import streamlit as st
 
-class AirQualityData:
-    """
-    Class for reading and filtering air quality data.
+REQUIRED_COLUMNS = ['City', 'Date', 'AQI']
+SAMPLE_FILE = Path(__file__).parent / 'aqi.csv'
 
-    Parameters:
-        filename (str): The name of the CSV file containing the air quality data.
-    """
-
-    def __init__(self, filename):
-        self.data = pd.read_csv(filename)
-
-    def filter_cities(self, cities):
-        """
-        Filters the air quality data to include only the specified cities.
-
-        Parameters:
-            cities (list): A list of city names to include in the filtered data.
-        """
-        self.data = self.data[ self.data['City'].isin(cities) ]
-
-    def get_aqi_by_city(self):
-        """
-        Returns a dictionary of AQI data for each city in the filtered air quality data.
-
-        Returns:
-            aqi_by_city (dict): A dictionary where each key is a city name and each value is a tuple of two lists:
-                the dates and AQI values for that city.
-        """
-        aqi_by_city = {}
-        for city in self.data['City'].unique():
-            city_data = self.data[ self.data['City'] == city ]
-            aqi_by_city[city] = ( city_data['Date'], city_data['AQI'] )
-        return aqi_by_city
-
-class AirQualityPlot:
-    """
-    A class for creating air quality plots.
-
-    Parameters:
-        x (list): A list of x-axis values.
-        y (list): A list of y-axis values.
-        name (str): The name of the plot.
-    """
-
-    def __init__(self, x, y, name):
-        self.x = x
-        self.y = y
-        self.name = name
-
-    def plot(self):
-        """
-        Returns a plotly Scatter object for the air quality data.
-
-        Returns:
-            plotly.graph_objs.Scatter: A plotly Scatter object for the air quality data.
-        """
-        return go.Scatter(x=self.x, y=self.y, name=self.name, mode='lines')
+# US EPA categories: name, upper limit, color.
+AQI_CATEGORIES = [
+    ('Good', 50, '#00e400'),
+    ('Moderate', 100, '#ffff00'),
+    ('Unhealthy for sensitive groups', 150, '#ff7e00'),
+    ('Unhealthy', 200, '#ff0000'),
+    ('Very unhealthy', 300, '#8f3f97'),
+    ('Hazardous', 500, '#7e0023'),
+]
 
 
-class AirQualityDashboard:
-    """
-    A class for creating air quality dashboards.
+def load_data(source):
+    """Read a CSV file or upload. Raises ValueError with a readable message if it is not usable."""
+    try:
+        data = pd.read_csv(source)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as error:
+        raise ValueError('This file is not a valid CSV.') from error
 
-    Parameters:
-        data (dict): A dictionary of AQI data for each city to be included in the dashboard.
-        plot_title (str): The title of the dashboard.
-        x_title (str): The title of the x-axis.
-        y_title (str): The title of the y-axis.
-        plot_type (str, optional): The type of plot to create. Defaults to 'lines'.
-    """
+    missing = [column for column in REQUIRED_COLUMNS if column not in data.columns]
+    if missing:
+        raise ValueError(f"Missing columns: {', '.join(missing)}.")
 
-    def __init__(self, data, plot_title, x_title, y_title, plot_type='lines'):
-        self.data = data
-        self.plot_title = plot_title
-        self.x_title = x_title
-        self.y_title = y_title
-        self.plot_type = plot_type
-        self.traces = []
+    data = data[REQUIRED_COLUMNS].copy()
+    data['Date'] = pd.to_datetime(data['Date'], errors='coerce')
+    data['AQI'] = pd.to_numeric(data['AQI'], errors='coerce')
 
-    def add_trace(self, trace):
-        """
-        Adds a trace to the dashboard.
+    invalid = data.isna().any(axis=1)
+    if invalid.any():
+        # The header is row 1, so the first data row is row 2.
+        raise ValueError(f'Row {data.index[invalid][0] + 2} has an empty or invalid value.')
+    if data.empty:
+        raise ValueError('This file has no data.')
 
-        Parameters:
-            trace (plotly.graph_objs.Scatter): A plotly Scatter object for the air quality data.
-        """
-        self.traces.append(trace)
+    return data.sort_values(['City', 'Date'], ignore_index=True)
 
-    def plot(self):
-        """
-        Returns a plotly Figure object for the air quality dashboard.
 
-        Returns:
-            plotly.graph_objs.Figure: A plotly Figure object for the air quality dashboard.
-        """
-        fig = go.Figure(data=self.traces)
-        fig.update_layout(title=self.plot_title, xaxis_title=self.x_title, yaxis_title=self.y_title)
-        return fig
-###################
+def category(aqi):
+    """Return the EPA category name for an AQI value."""
+    for name, upper, _ in AQI_CATEGORIES:
+        if aqi <= upper:
+            return name
+    return AQI_CATEGORIES[-1][0]
 
-# Asks the user for the input file
-filename = st.file_uploader("Choose a CSV file:", type="csv")
 
-# Reads the data from the input file
-if filename is not None:
-    data = AirQualityData(filename.name)
-    data.filter_cities(data.data['City'].unique())
-    aqi_by_city = data.get_aqi_by_city()
+def summarize(data):
+    """Return the average and the worst reading of each city, worst city first."""
+    worst = data.loc[data.groupby('City')['AQI'].idxmax()].set_index('City')
+    summary = pd.DataFrame({
+        'Average AQI': data.groupby('City')['AQI'].mean().round(1),
+        'Worst AQI': worst['AQI'],
+        'Worst date': worst['Date'].dt.strftime('%Y-%m-%d'),
+        'Category on worst date': worst['AQI'].map(category),
+    })
+    return summary.sort_values('Average AQI', ascending=False).reset_index()
 
-    # Creates the dashboard and adds traces to it
-    dashboard = AirQualityDashboard(aqi_by_city, "Air Quality Dashboard", "Date", "AQI")
-    for city, aqi_data in aqi_by_city.items():
-        trace = AirQualityPlot(aqi_data[0], aqi_data[1], city).plot()
-        dashboard.add_trace(trace)
 
-    # Plots the dashboard
-    fig = dashboard.plot()
-    st.plotly_chart(fig)
+def build_figure(data):
+    """Plot one line per city over the EPA category bands."""
+    figure = go.Figure()
+    top = data['AQI'].max() * 1.1
+
+    lower = 0
+    for name, upper, color in AQI_CATEGORIES:
+        if lower < top:
+            figure.add_hrect(
+                y0=lower, y1=min(upper, top), fillcolor=color, opacity=0.12, line_width=0, layer='below',
+                annotation_text=name, annotation_position='top left',
+            )
+        lower = upper
+
+    for city, readings in data.groupby('City'):
+        figure.add_scatter(x=readings['Date'], y=readings['AQI'], name=city, mode='lines+markers')
+
+    figure.update_layout(xaxis_title='Date', yaxis_title='AQI', yaxis_range=[0, top], margin_t=20)
+    return figure
+
+
+def main():
+    st.set_page_config(page_title='Air Quality Index', layout='wide')
+    st.title('Air Quality Index')
+
+    upload = st.file_uploader('Upload a CSV file with the columns City, Date and AQI', type='csv')
+    if upload is None:
+        st.caption('Showing the sample data. Upload a file to see your own.')
+
+    try:
+        data = load_data(upload or SAMPLE_FILE)
+    except ValueError as error:
+        st.error(str(error))
+        return
+
+    all_cities = data['City'].unique().tolist()
+    cities = st.multiselect('Cities', all_cities, default=all_cities)
+    if not cities:
+        st.info('Select at least one city.')
+        return
+
+    selected = data[data['City'].isin(cities)]
+    st.plotly_chart(build_figure(selected))
+    st.dataframe(summarize(selected), hide_index=True)
+
+
+if __name__ == '__main__':
+    main()
